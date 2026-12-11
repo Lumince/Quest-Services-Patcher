@@ -17,6 +17,13 @@ Hooks into `PackageManagerService` and `ProtectedPermissionPrefixList` at runtim
 6. Open Vector, enable Services Patcher, and scope it to **System Framework** (`android`)
 7. Soft reboot when prompted
 
+## App UI
+Services Patcher now has its own screen, with a side menu like the other Singularity apps:
+* **Overview**: what each patch does, and whether its hook loaded. The status comes from the module's lines in the system log since boot (read with root), so it shows **Unknown** if the log has dropped them.
+* **Help**: setup steps, the logcat command, and how version support works.
+
+**Soft reboot** at the bottom restarts the system (after a confirm) so the module loads.
+
 ## Trouble finding target apps?
 Tap on the module \
 Press this \

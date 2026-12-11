@@ -18,6 +18,23 @@
         <meta-data
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />
+
+        <!-- Status screen: hook status from the log, setup help, soft reboot -->
+        <activity
+            android:name=".MainActivity"
+            android:label="Services Patcher"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Same window size as the other Singularity apps on a Quest 2D panel -->
+            <layout
+                android:defaultWidth="1000dp"
+                android:defaultHeight="680dp"
+                android:minWidth="480dp"
+                android:minHeight="400dp" />
+        </activity>
     </application>
 
 </manifest>
