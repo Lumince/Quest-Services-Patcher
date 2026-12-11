@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     private final LinearLayout[] pages = new LinearLayout[PAGE_NAMES.length];
     private final TextView[] navItems = new TextView[PAGE_NAMES.length];
     private TextView pageTitle, pageDesc, footerText;
-    private TextView packagesChip, prefixChip;
+    private TextView packagesChip, prefixChip, statusDetail;
     private Button checkBtn;
     private ScrollView scroll;
     private Button rebootBtn;
@@ -284,9 +284,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         blp.topMargin = dp(10);
         patches.addView(checkBtn, blp);
-        hint(patches, "The module records each hook's result when the system starts. "
-                + "Unknown means it hasn't recorded one yet: soft reboot once after installing "
-                + "or updating the module.");
+        statusDetail = hint(patches, "The module records each hook's result when the system starts.");
 
         LinearLayout device = card(page);
         sectionLabel(device, "DEVICE");
@@ -386,6 +384,7 @@ public class MainActivity extends Activity {
         checkBtn.setEnabled(false);
         new Thread(() -> {
             HookState packages, prefix;
+            String detail;
             boolean noRoot = false;
             String status = readStatus();
             if (status != null && status.contains("prefix=")) {
@@ -398,9 +397,12 @@ public class MainActivity extends Activity {
                     // written by an earlier system_server: the module didn't load this time
                     packages = HookState.NOT_LOADED;
                     prefix = HookState.NOT_LOADED;
+                    detail = "The system restarted without the module. Check it's on and scoped "
+                            + "to System Framework in Vector, then soft reboot.";
                 } else {
                     packages = fromStatus(value(status, "packages"));
                     prefix = fromStatus(value(status, "prefix"));
+                    detail = "From the module's record of this system start.";
                 }
             } else {
                 // no status file yet (module not updated, or no soft reboot since): try the log
@@ -408,11 +410,21 @@ public class MainActivity extends Activity {
                 noRoot = log == null && status == null;
                 packages = stateFor(log, PACKAGES_HOOK);
                 prefix = stateFor(log, PREFIX_HOOK);
+                if (noRoot) {
+                    detail = "Couldn't run root commands, so the hooks can't be checked.";
+                } else if (packages == HookState.UNKNOWN && prefix == HookState.UNKNOWN) {
+                    detail = "No record from the module yet. Soft reboot once after installing "
+                            + "or updating Services Patcher, then check again.";
+                } else {
+                    detail = "From the module's lines in the system log.";
+                }
             }
             final HookState p = packages, x = prefix;
             final boolean rootFailed = noRoot;
+            final String detailText = detail;
             runOnUiThread(() -> {
                 checkBtn.setEnabled(true);
+                statusDetail.setText(detailText);
                 setChip(packagesChip, p);
                 setChip(prefixChip, x);
                 if (rootFailed) snack("Couldn't check the hooks. Is root granted?", true);
@@ -475,7 +487,7 @@ public class MainActivity extends Activity {
     private static String readModuleLog() {
         try {
             Process su = Runtime.getRuntime().exec(new String[]{"su", "-c",
-                    "logcat -d -b all -s " + LOG_TAG + ":I"});
+                    "logcat -d -s " + LOG_TAG + ":I"});
             StringBuilder out = new StringBuilder();
             BufferedReader r = new BufferedReader(new InputStreamReader(su.getInputStream()));
             String line;
@@ -485,7 +497,9 @@ public class MainActivity extends Activity {
                     out.append(line).append('\n');
                 }
             }
-            return su.waitFor() == 0 ? out.toString() : null;
+            int exit = su.waitFor();
+            // logcat can exit non-zero over one unreadable buffer and still print the rest
+            return exit == 0 || out.length() > 0 ? out.toString() : null;
         } catch (Exception e) {
             return null;
         }
@@ -602,7 +616,7 @@ public class MainActivity extends Activity {
         parent.addView(tv, lp);
     }
 
-    private void hint(LinearLayout parent, String text) {
+    private TextView hint(LinearLayout parent, String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(COLOR_DIM);
@@ -612,6 +626,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(4);
         parent.addView(tv, lp);
+        return tv;
     }
 
     private void divider(LinearLayout parent) {
