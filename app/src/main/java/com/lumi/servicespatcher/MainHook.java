@@ -2,6 +2,10 @@ package com.lumi.servicespatcher;
 
 import android.util.Log;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XposedHelpers;
@@ -28,14 +32,42 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String PROTECTED_PACKAGES_CLASS =
             "com.android.server.pm.ProtectedPackages";
 
+    /**
+     * Written by system_server after the hooks are installed, so the app can show whether they
+     * loaded without depending on logcat (whose buffer rolls over long before most people open
+     * the app). The pid ties it to this system_server run: after a soft reboot without the
+     * module, the old file's pid no longer matches and the app knows it is stale.
+     */
+    static final String STATUS_FILE = "/data/system/servicespatcher_status";
+
     @Override
     public void handleLoadPackage(final LoadPackageParam lpparam) {
         if (!"android".equals(lpparam.packageName)) return;
 
         Log.i(TAG, "Loaded into system_server (pid=" + android.os.Process.myPid() + ")");
 
-        hookProtectedPermissionPrefixList(lpparam);
-        hookProtectedPackages(lpparam);
+        boolean prefixOk = hookProtectedPermissionPrefixList(lpparam);
+        boolean packagesOk = hookProtectedPackages(lpparam);
+        writeStatus(prefixOk, packagesOk);
+    }
+
+    /** Best effort only: a failure here must never affect system_server */
+    private static void writeStatus(boolean prefixOk, boolean packagesOk) {
+        if (android.os.Process.myUid() != android.os.Process.SYSTEM_UID) return;
+        try {
+            String body = "pid=" + android.os.Process.myPid() + "\n"
+                    + "prefix=" + (prefixOk ? "hooked" : "failed") + "\n"
+                    + "packages=" + (packagesOk ? "hooked" : "failed") + "\n";
+            File tmp = new File(STATUS_FILE + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(new File(STATUS_FILE))) {
+                Log.w(TAG, "Couldn't write " + STATUS_FILE);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Couldn't write " + STATUS_FILE, t);
+        }
     }
 
     /**
@@ -45,7 +77,7 @@ public class MainHook implements IXposedHookLoadPackage {
      * any protected prefix. Replaced entirely to always return false, allowing apps to
      * declare or use permissions with otherwise-protected prefixes.
      */
-    private void hookProtectedPermissionPrefixList(final LoadPackageParam lpparam) {
+    private boolean hookProtectedPermissionPrefixList(final LoadPackageParam lpparam) {
         try {
             XposedHelpers.findAndHookMethod(
                     PROTECTED_PREFIX_LIST_CLASS,
@@ -60,8 +92,10 @@ public class MainHook implements IXposedHookLoadPackage {
                         }
                     });
             Log.i(TAG, "Hooked " + PROTECTED_PREFIX_LIST_CLASS + ".isInProtectedPrefix");
+            return true;
         } catch (Throwable t) {
             Log.e(TAG, "Failed to hook " + PROTECTED_PREFIX_LIST_CLASS + ".isInProtectedPrefix", t);
+            return false;
         }
     }
 
@@ -76,7 +110,7 @@ public class MainHook implements IXposedHookLoadPackage {
      * Hooking at this level rather than inside setEnabledSettings covers every call-site
      * across system_server, making the patch version-agnostic.
      */
-    private void hookProtectedPackages(final LoadPackageParam lpparam) {
+    private boolean hookProtectedPackages(final LoadPackageParam lpparam) {
         try {
             XposedHelpers.findAndHookMethod(
                     PROTECTED_PACKAGES_CLASS,
@@ -93,8 +127,10 @@ public class MainHook implements IXposedHookLoadPackage {
                         }
                     });
             Log.i(TAG, "Hooked " + PROTECTED_PACKAGES_CLASS + ".isPackageStateProtected");
+            return true;
         } catch (Throwable t) {
             Log.e(TAG, "Failed to hook " + PROTECTED_PACKAGES_CLASS + ".isPackageStateProtected", t);
+            return false;
         }
     }
 }

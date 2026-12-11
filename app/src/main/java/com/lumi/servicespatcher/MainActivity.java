@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
 
     private static final String LOG_TAG = "ServicesPatcher";
     private static final String PREFIX_HOOK = "ProtectedPermissionPrefixList.isInProtectedPrefix";
+    /** Same path as {@link MainHook#STATUS_FILE} */
+    private static final String STATUS_FILE = "/data/system/servicespatcher_status";
     private static final String PACKAGES_HOOK = "ProtectedPackages.isPackageStateProtected";
 
     // Same palette as UX Patcher so the Singularity apps look like one family
@@ -57,7 +59,7 @@ public class MainActivity extends Activity {
     };
 
     /** What the log says about one hook */
-    private enum HookState { ACTIVE, FAILED, UNKNOWN, CHECKING }
+    private enum HookState { ACTIVE, FAILED, NOT_LOADED, UNKNOWN, CHECKING }
 
     private boolean wide;
     private int currentPage = PAGE_OVERVIEW;
@@ -282,8 +284,9 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         blp.topMargin = dp(10);
         patches.addView(checkBtn, blp);
-        hint(patches, "Status comes from the module's lines in the system log since boot. "
-                + "If the log has filled up and dropped them, it shows Unknown.");
+        hint(patches, "The module records each hook's result when the system starts. "
+                + "Unknown means it hasn't recorded one yet: soft reboot once after installing "
+                + "or updating the module.");
 
         LinearLayout device = card(page);
         sectionLabel(device, "DEVICE");
@@ -335,6 +338,7 @@ public class MainActivity extends Activity {
         switch (state) {
             case ACTIVE:   chip.setText("Active");    color = COLOR_SUCCESS; break;
             case FAILED:   chip.setText("Failed");    color = COLOR_ERROR;   break;
+            case NOT_LOADED: chip.setText("Not loaded"); color = COLOR_ERROR; break;
             case CHECKING: chip.setText("Checking…"); color = COLOR_DIM;     break;
             default:       chip.setText("Unknown");   color = COLOR_WARN_TX; break;
         }
@@ -375,23 +379,79 @@ public class MainActivity extends Activity {
 
     // ── Hook status ───────────────────────────────────────────────────────────────────────
 
-    /** Reads the module's log lines as root and updates both status pills */
+    /** Reads the module's status file (or, failing that, its log lines) as root */
     private void checkHooks() {
         setChip(packagesChip, HookState.CHECKING);
         setChip(prefixChip, HookState.CHECKING);
         checkBtn.setEnabled(false);
         new Thread(() -> {
-            String log = readModuleLog();
-            final HookState packages = stateFor(log, PACKAGES_HOOK);
-            final HookState prefix = stateFor(log, PREFIX_HOOK);
-            final boolean noRoot = log == null;
+            HookState packages, prefix;
+            boolean noRoot = false;
+            String status = readStatus();
+            if (status != null && status.contains("prefix=")) {
+                // "pid of the running system_server" on the first line, then the file
+                String[] lines = status.split("\n");
+                String runningPid = lines[0].contains("=") ? "" : lines[0].trim();
+                String filePid = value(status, "pid");
+                if (!runningPid.isEmpty() && !filePid.isEmpty()
+                        && !java.util.Arrays.asList(runningPid.split("\\s+")).contains(filePid)) {
+                    // written by an earlier system_server: the module didn't load this time
+                    packages = HookState.NOT_LOADED;
+                    prefix = HookState.NOT_LOADED;
+                } else {
+                    packages = fromStatus(value(status, "packages"));
+                    prefix = fromStatus(value(status, "prefix"));
+                }
+            } else {
+                // no status file yet (module not updated, or no soft reboot since): try the log
+                String log = readModuleLog();
+                noRoot = log == null && status == null;
+                packages = stateFor(log, PACKAGES_HOOK);
+                prefix = stateFor(log, PREFIX_HOOK);
+            }
+            final HookState p = packages, x = prefix;
+            final boolean rootFailed = noRoot;
             runOnUiThread(() -> {
                 checkBtn.setEnabled(true);
-                setChip(packagesChip, packages);
-                setChip(prefixChip, prefix);
-                if (noRoot) snack("Couldn't read the system log. Is root granted?", true);
+                setChip(packagesChip, p);
+                setChip(prefixChip, x);
+                if (rootFailed) snack("Couldn't check the hooks. Is root granted?", true);
             });
-        }, "ServicesPatcher-log").start();
+        }, "ServicesPatcher-check").start();
+    }
+
+    private static HookState fromStatus(String v) {
+        if ("hooked".equals(v)) return HookState.ACTIVE;
+        if ("failed".equals(v)) return HookState.FAILED;
+        return HookState.UNKNOWN;
+    }
+
+    /** The value of a key=value line, or "" if missing */
+    private static String value(String text, String key) {
+        for (String line : text.split("\n")) {
+            line = line.trim();
+            if (line.startsWith(key + "=")) return line.substring(key.length() + 1);
+        }
+        return "";
+    }
+
+    /**
+     * As root: the running system_server's pid, then the module's status file.
+     * @return null if su failed; no "prefix=" line if the file doesn't exist
+     */
+    private static String readStatus() {
+        try {
+            Process su = Runtime.getRuntime().exec(new String[]{"su", "-c",
+                    "pidof system_server; cat " + STATUS_FILE + " 2>/dev/null"});
+            StringBuilder out = new StringBuilder();
+            BufferedReader r = new BufferedReader(new InputStreamReader(su.getInputStream()));
+            String line;
+            while ((line = r.readLine()) != null) out.append(line).append('\n');
+            su.waitFor();
+            return out.length() == 0 ? null : out.toString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** The newest result wins: a hook that failed and later loaded shows as active */

@@ -19,7 +19,7 @@ Hooks into `PackageManagerService` and `ProtectedPermissionPrefixList` at runtim
 
 ## App UI
 Services Patcher now has its own screen, with a side menu like the other Singularity apps:
-* **Overview**: what each patch does, and whether its hook loaded. The status comes from the module's lines in the system log since boot (read with root), so it shows **Unknown** if the log has dropped them.
+* **Overview**: what each patch does, and whether its hook loaded. When the system starts, the module records whether each hook loaded, and the app reads that with root. It shows **Not loaded** if the system restarted without the module, and **Unknown** until you soft reboot once after installing or updating the module.
 * **Help**: setup steps, the logcat command, and how version support works.
 
 **Soft reboot** at the bottom restarts the system (after a confirm) so the module loads.
